@@ -22,6 +22,10 @@ gem 'sentry-sidekiq'
 # Authentication
 gem "jwt"
 
+# Outbound HTTP (CarrierClient)
+gem "faraday", "~> 2.15"
+gem "faraday-retry", "~> 2.4"  # retries transient carrier failures (timeouts, 429, 5xx)
+
 # Platform-specific
 gem "tzinfo-data", platforms: %i[ windows jruby ]
 
@@ -40,4 +44,5 @@ end
 
 group :test do
   gem "simplecov", "~> 0.22.0"
+  gem "webmock", "~> 4.0"  # stubs outbound HTTP and blocks real network calls in specs
 end

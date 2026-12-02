@@ -69,6 +69,7 @@ The API will be available at `http://localhost:3000`.
 | `API_KEY` | Secret that clients send to `/auth/token` to obtain a JWT |
 | `JWT_SECRET_KEY` | Secret used to sign and verify JWT tokens |
 | `SENTRY_DSN` | Sentry project DSN (optional) |
+| `CARRIER_API_URL` | Base URL of the shipping carrier API used by `CarrierClient` (optional; defaults to a placeholder) |
 
 ## API Reference
 
