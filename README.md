@@ -9,6 +9,7 @@ A webhook ingestion and processing API built with Ruby on Rails 8. Designed arou
 - [Getting Started](#getting-started)
 - [API Reference](#api-reference)
 - [Webhook Lifecycle](#webhook-lifecycle)
+- [Carrier Client](#carrier-client)
 - [Testing the API Locally](#testing-the-api-locally)
 - [Running Tests](#running-tests)
 - [License](#license)
@@ -24,6 +25,7 @@ A webhook ingestion and processing API built with Ruby on Rails 8. Designed arou
 - **Stuck-webhook recovery** — a scheduled sweeper re-enqueues webhooks that stalled without an error (lost job, killed worker), up to 5 times, then marks them failed and alerts Sentry
 - **Redis caching** — stats endpoints are cached to reduce DB load
 - **API versioning** — v1 and v2 namespaces with backward compatibility
+- **Resilient carrier client** — outbound label creation with timeouts, retries for 5xx and rate limits, and idempotency keys so retries never create duplicates
 - **Error monitoring** — Sentry integration across Rails, Sidekiq, and background jobs
 
 ## Stack
@@ -37,6 +39,7 @@ A webhook ingestion and processing API built with Ruby on Rails 8. Designed arou
 | Scheduler | sidekiq-cron |
 | Cache / Rate limiting | Redis 7 |
 | Auth | JWT |
+| Outbound HTTP | Faraday + faraday-retry |
 | Monitoring | Sentry |
 | Testing | RSpec, SimpleCov |
 | Security audits | Brakeman, bundler-audit |
@@ -193,6 +196,18 @@ Unknown event types end as `ignored`, with a warning, rather than being reported
 - `payment.failed`
 - `refund.created`
 - `charge.disputed`
+
+## Carrier Client
+
+`CarrierClient` (`app/services/carrier_client.rb`) calls the shipping carrier's API, for example `create_label(shipment, idempotency_key:)`.
+
+- **Timeouts:** 2s to connect, 5s per read.
+- **Retries:** timeouts, connection failures, `429` and `500/502/503/504` are retried twice with exponential backoff and jitter. `Retry-After` is honored up to 5s; a longer wait raises immediately so the calling job can reschedule.
+- **Errors:** every failure is a `CarrierClient::Error` subclass: `TimeoutError`, `ConnectionError` (refused, DNS), `ServerError`, `RateLimitError` (`#retry_after`) and `ClientError` (other 4xx, never retried). Callers never handle Faraday exceptions.
+
+**Idempotency requirement.** POST requests are retried, which is safe only because each one sends an `Idempotency-Key` header and the carrier is expected to return the original result for a repeated key. Pass a key that stays the same across job retries, such as one derived from the webhook id. If a carrier doesn't support idempotency keys, turn off POST retries and look the label up by your own reference (for example the order id) before creating one, so a retried job finds the existing label instead of creating a second.
+
+**Thread time.** A call blocks the calling Sidekiq thread until it finishes: about 23s in the worst case (3 attempts × 7s of timeouts, plus backoff), or about 31s if slow responses also carry a 5s `Retry-After`. It's bounded, but each in-flight call takes one thread of Sidekiq's concurrency.
 
 ## Testing the API Locally
 

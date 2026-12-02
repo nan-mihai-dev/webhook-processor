@@ -63,6 +63,24 @@ RSpec.describe CarrierClient do
       end
     end
 
+    context 'when the carrier cannot be reached' do
+      it 'raises CarrierClient::ConnectionError, not a timeout, when the connection is refused' do
+        stub_request(:post, labels_url).to_raise(Errno::ECONNREFUSED)
+
+        expect { create_label }.to raise_error(CarrierClient::ConnectionError) do |e|
+          expect(e).not_to be_a(CarrierClient::TimeoutError)
+          expect(e.message).to match(/Connection refused/).and(satisfy { |m| !m.include?('timed out') })
+        end
+        expect(a_request(:post, labels_url)).to have_been_made.times(3) # never sent, so safe to retry
+      end
+
+      it 'raises CarrierClient::ConnectionError when the carrier host does not resolve' do
+        stub_request(:post, labels_url).to_raise(SocketError.new('getaddrinfo: Name or service not known'))
+
+        expect { create_label }.to raise_error(CarrierClient::ConnectionError, /Name or service not known/)
+      end
+    end
+
     context 'when the carrier returns a 5xx' do
       it 'retries with backoff and returns the label once the carrier recovers' do
         stub_request(:post, labels_url).to_return({ status: 503 }, { status: 502 }).then.to_return(label_response)

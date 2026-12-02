@@ -2,10 +2,11 @@
 #
 # Every failure is raised as a CarrierClient::Error subclass, so callers (e.g. a
 # Sidekiq job, which retries on raise) never handle Faraday's exceptions directly:
-#   TimeoutError    connect/read timeout                retried here, then raised
-#   ServerError     5xx                                 retried here, then raised
-#   RateLimitError  429; #retry_after (seconds, or nil) retried here, then raised
-#   ClientError     other 4xx (bad request)             never retried: resending won't help
+#   TimeoutError     connect/read timeout                retried here, then raised
+#   ConnectionError  refused, DNS failure, reset         retried here, then raised
+#   ServerError      5xx                                 retried here, then raised
+#   RateLimitError   429; #retry_after (seconds, or nil) retried here, then raised
+#   ClientError      other 4xx (bad request)             never retried: resending won't help
 #
 # Retries: up to MAX_RETRIES with exponential backoff and jitter. A Retry-After header
 # is honored up to MAX_RETRY_WAIT; a longer one raises RateLimitError straight away, so
@@ -16,9 +17,20 @@
 # which is why POSTs are retried only with an Idempotency-Key: the carrier returns the
 # original result for a repeated key instead of creating a second label. Callers pass a
 # key that is stable across Sidekiq retries too (e.g. derived from the webhook id).
+#
+# Assumption: retrying POSTs is safe only if the carrier honors Idempotency-Key. For a
+# carrier that doesn't, remove :post from RETRY_OPTIONS[:methods] and, before creating,
+# look the label up by your own reference (e.g. the order id) so a retried job finds the
+# label an earlier attempt created instead of making a second one.
+#
+# Trade-off: the caller's thread is blocked for the whole call. Worst case is about 23s
+# (3 attempts x 7s of timeouts, plus ~2s of backoff), or about 31s if slow responses also
+# carry a 5s Retry-After. READ_TIMEOUT applies to each read, so a carrier that trickles
+# bytes can stretch an attempt further. Bounded, but it counts against Sidekiq concurrency.
 class CarrierClient
   class Error < StandardError; end
   class TimeoutError < Error; end
+  class ConnectionError < Error; end
 
   # An error response from the carrier (after any retries).
   class ResponseError < Error
@@ -92,8 +104,15 @@ class CarrierClient
     raise ArgumentError, 'idempotency_key is required' if idempotency_key.blank?
 
     @connection.post(path, body, 'Idempotency-Key' => idempotency_key).body
-  rescue Faraday::TimeoutError, Faraday::ConnectionFailed => e
-    raise TimeoutError, "Carrier request to #{path} timed out: #{e.message}"
+  rescue Faraday::TimeoutError => e
+    raise TimeoutError, "Carrier request to #{path} timed out waiting for a response: #{e.message}"
+  rescue Faraday::ConnectionFailed => e
+    # Net::HTTP's open timeout also arrives as ConnectionFailed. Anything else
+    # (refused, DNS failure, reset) is a connection problem, not slowness.
+    if e.wrapped_exception.is_a?(Net::OpenTimeout)
+      raise TimeoutError, "Carrier request to #{path} timed out connecting: #{e.message}"
+    end
+    raise ConnectionError, "Could not connect to the carrier for #{path}: #{e.message}"
   rescue Faraday::TooManyRequestsError => e
     raise RateLimitError.new("Carrier rate limited #{path} (HTTP 429)",
                              status: 429, retry_after: retry_after_seconds(e.response_headers))
