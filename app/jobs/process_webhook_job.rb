@@ -54,7 +54,7 @@ class ProcessWebhookJob
     message = self.class.tracking_error(reason)
     webhook.update!(status: :failed, last_error: message)
     Sentry.capture_message(
-      message,
+      "#{message} (source: #{webhook.source})",
       level: :warning,
       fingerprint: fingerprint,
       contexts: { tracking: { webhook_id: webhook.id, tracking_number: payload['tracking_number'] } }

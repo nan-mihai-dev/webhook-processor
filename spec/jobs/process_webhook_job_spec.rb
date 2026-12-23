@@ -129,6 +129,7 @@ RSpec.describe ProcessWebhookJob, type: :job do
         expect(webhook.reload).to be_failed
         expect(webhook.last_error).to eq('Tracking webhook has unknown status customs_hold, parcel not updated')
         expect(Parcel.count).to eq(0)
+        expect(Sentry).to have_received(:capture_message).once.with(/unknown status customs_hold.*\(source: fedex\)/, anything)
       end
 
       it 'groups unknown-status alerts in Sentry by source and status' do
