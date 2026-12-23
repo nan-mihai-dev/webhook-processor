@@ -63,6 +63,49 @@ RSpec.describe ProcessWebhookJob, type: :job do
       end
     end
 
+    context 'with tracking.updated event' do
+      let(:source) { 'fedex' }
+      let(:webhook) do
+        create(:webhook,
+               source: source,
+               event_type: 'tracking.updated',
+               payload: { tracking_number: '1Z999', status: 'in_transit', occurred_at: '2026-12-21T10:00:00Z' }.to_json)
+      end
+
+      before { allow(Sentry).to receive(:capture_message) }
+
+      it 'saves the tracking event to the parcel' do
+        described_class.new.perform(webhook.id)
+
+        expect(Parcel.sole).to have_attributes(
+          source: 'fedex',
+          tracking_number: '1Z999',
+          status: 'in_transit',
+          last_event_at: Time.iso8601('2026-12-21T10:00:00Z')
+        )
+        expect(webhook.reload).to be_completed
+        expect(Sentry).not_to have_received(:capture_message)
+      end
+
+      context 'when the source is unknown' do
+        let(:source) { 'unknown' }
+
+        it 'reports to Sentry and marks the webhook failed without raising or calling TrackingService' do
+          allow(TrackingService).to receive(:new).and_call_original
+
+          expect { described_class.new.perform(webhook.id) }.not_to raise_error # raising would make Sidekiq retry
+
+          expect(webhook.reload).to be_failed
+          expect(webhook.last_error).to match(/no source/)
+          expect(TrackingService).not_to have_received(:new)
+          expect(Sentry).to have_received(:capture_message).once.with(
+            /no source/,
+            hash_including(contexts: { tracking: { webhook_id: webhook.id, tracking_number: '1Z999' } })
+          )
+        end
+      end
+    end
+
     context 'when webhook not found' do
       it 'skips silently without raising' do
         expect {

@@ -9,7 +9,7 @@
 # (its error handler keeps the job's Sentry scope, so the context set here is included).
 module WebhookProcessing
   def perform(webhook_id)
-    webhook = Webhook.find_by(id: webhook_id)
+    @webhook = webhook = Webhook.find_by(id: webhook_id)
     unless webhook
       log(:warn, "Webhook #{webhook_id} not found, skipping")
       return # no raise -> no retry
@@ -36,6 +36,8 @@ module WebhookProcessing
 
     log(:info, "Processing webhook #{webhook.id}: #{webhook.event_type}")
     send(handler, JSON.parse(webhook.payload))
+    return if webhook.failed? # the handler gave up on it without raising, so no retry
+
     webhook.update!(status: :completed, processed_at: Time.current)
     log(:info, "Webhook #{webhook.id} completed")
   rescue StandardError => e
@@ -45,6 +47,8 @@ module WebhookProcessing
   end
 
   private
+
+  attr_reader :webhook
 
   def log(level, message)
     Rails.logger.public_send(level, "[#{self.class.name}] #{message}")
