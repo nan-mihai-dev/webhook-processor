@@ -22,27 +22,28 @@ class ProcessWebhookJob
   end
 
   def process_tracking(payload)
-    return fail_unknown_source(payload) if webhook.source == 'unknown'
+    return fail_tracking(payload, 'no source') if webhook.source == 'unknown'
 
     result = TrackingService.new(
       source: webhook.source,
-      tracking_number: payload.fetch('tracking_number'),
-      status: payload.fetch('status'),
-      occurred_at: payload.fetch('occurred_at')
+      tracking_number: payload['tracking_number'],
+      status: payload['status'],
+      occurred_at: payload['occurred_at']
     ).track
     log(:info, "Tracking #{result} for parcel #{webhook.source}/#{payload['tracking_number']}")
+  rescue TrackingService::InvalidEvent => e # only bad input: anything else must raise so Sidekiq retries
+    fail_tracking(payload, e.message)
   end
 
-  # Marked failed without raising: a retry can't supply the missing source.
-  def fail_unknown_source(payload)
-    message = 'Tracking webhook has no source, parcel not updated'
+  # Marked failed without raising: a retry can't fix bad input.
+  def fail_tracking(payload, reason)
+    message = "Tracking webhook has #{reason}, parcel not updated"
     webhook.update!(status: :failed, last_error: message)
     Sentry.capture_message(
       message,
       level: :warning,
       contexts: { tracking: { webhook_id: webhook.id, tracking_number: payload['tracking_number'] } }
     )
-    
   end
 
   def process_test(payload)

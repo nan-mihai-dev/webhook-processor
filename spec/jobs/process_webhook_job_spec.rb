@@ -65,11 +65,12 @@ RSpec.describe ProcessWebhookJob, type: :job do
 
     context 'with tracking.updated event' do
       let(:source) { 'fedex' }
+      let(:payload) { { tracking_number: '1Z999', status: 'in_transit', occurred_at: '2026-12-21T10:00:00Z' } }
       let(:webhook) do
         create(:webhook,
                source: source,
                event_type: 'tracking.updated',
-               payload: { tracking_number: '1Z999', status: 'in_transit', occurred_at: '2026-12-21T10:00:00Z' }.to_json)
+               payload: payload.to_json)
       end
 
       before { allow(Sentry).to receive(:capture_message) }
@@ -85,6 +86,39 @@ RSpec.describe ProcessWebhookJob, type: :job do
         )
         expect(webhook.reload).to be_completed
         expect(Sentry).not_to have_received(:capture_message)
+      end
+
+      it 'marks the webhook failed without raising when the tracking number is missing' do
+        payload.delete(:tracking_number)
+
+        expect { described_class.new.perform(webhook.id) }.not_to raise_error
+
+        expect(webhook.reload).to be_failed
+        expect(webhook.last_error).to match(/no tracking number/)
+        expect(Parcel.count).to eq(0)
+        expect(Sentry).to have_received(:capture_message).once
+      end
+
+      it 'marks the webhook failed without raising when the status is missing' do
+        payload.delete(:status)
+
+        expect { described_class.new.perform(webhook.id) }.not_to raise_error
+
+        expect(webhook.reload).to be_failed
+        expect(webhook.last_error).to match(/no status/)
+        expect(Parcel.count).to eq(0)
+        expect(Sentry).to have_received(:capture_message).once
+      end
+
+      it 'marks the webhook failed without raising when occurred_at is not ISO 8601' do
+        payload[:occurred_at] = '21/12/2026 10:00'
+
+        expect { described_class.new.perform(webhook.id) }.not_to raise_error
+
+        expect(webhook.reload).to be_failed
+        expect(webhook.last_error).to match(%r{invalid occurred_at "21/12/2026 10:00"})
+        expect(Parcel.count).to eq(0)
+        expect(Sentry).to have_received(:capture_message).once
       end
 
       context 'when the source is unknown' do
