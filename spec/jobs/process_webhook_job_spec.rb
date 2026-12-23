@@ -121,6 +121,34 @@ RSpec.describe ProcessWebhookJob, type: :job do
         expect(Sentry).to have_received(:capture_message).once
       end
 
+      it 'groups unknown-status alerts in Sentry by source and status' do
+        fingerprints = []
+        allow(Sentry).to receive(:capture_message) { |_message, **options| fingerprints << options[:fingerprint] }
+
+        [%w[fedex 1Z1 customs_hold], %w[fedex 1Z2 customs_hold], %w[fedex 1Z3 lost], %w[ups 1Z4 customs_hold]]
+          .each do |source, tracking_number, status|
+            event = create(:webhook, source: source, event_type: 'tracking.updated',
+                                     payload: payload.merge(tracking_number: tracking_number, status: status).to_json)
+            described_class.new.perform(event.id)
+            expect(event.reload).to be_completed
+          end
+
+        expect(fingerprints).to eq([
+          %w[tracking-unknown-status fedex customs_hold],
+          %w[tracking-unknown-status fedex customs_hold], # another parcel, same Sentry issue
+          %w[tracking-unknown-status fedex lost],
+          %w[tracking-unknown-status ups customs_hold]
+        ])
+      end
+
+      it 'does not alert for a stale or repeated event' do
+        2.times { described_class.new.perform(create(:webhook, webhook.attributes.slice('source', 'event_type', 'payload')).id) }
+        payload[:occurred_at] = '2026-12-21T08:00:00Z'
+        described_class.new.perform(create(:webhook, source: source, event_type: 'tracking.updated', payload: payload.to_json).id)
+
+        expect(Sentry).not_to have_received(:capture_message)
+      end
+
       context 'when the source is unknown' do
         let(:source) { 'unknown' }
 

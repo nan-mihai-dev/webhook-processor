@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
 # Applies a carrier tracking event to its parcel, whatever order events arrive in.
-# Returns :created, :updated, or :ignored (stale, repeated, or unknown status).
+# Returns :created or :updated, or the reason the parcel was left unchanged:
+#   :stale          - a later event was already applied
+#   :repeated       - this exact event was already applied
+#   :unknown_status - the carrier sent a status Parcel doesn't have
 # Raises InvalidEvent for input that can never be applied, so callers know not to retry.
 class TrackingService
   class InvalidEvent < StandardError; end
@@ -21,7 +24,7 @@ class TrackingService
 
     unless Parcel.statuses.key?(@status)
       Rails.logger.warn "Unknown status #{@status.inspect} for parcel #{@source}/#{@tracking_number}, ignoring"
-      return :ignored # retrying wouldn't help
+      return :unknown_status # retrying wouldn't help
     end
 
     parcel = find_parcel
@@ -44,18 +47,24 @@ class TrackingService
 
   def update_parcel(parcel)
     parcel.with_lock do # reloads the row, so the comparison uses the latest saved event
-      next :ignored unless newer_than?(parcel)
+      reason = skip_reason(parcel)
+      next reason if reason
 
       parcel.update!(last_event_at: @occurred_at, status: @status)
       :updated
     end
   end
 
-  # Events with the same time are ordered by status, so the result doesn't depend on arrival order.
-  def newer_than?(parcel)
-    return @occurred_at > parcel.last_event_at unless @occurred_at == parcel.last_event_at
+  # nil when the event should be applied. Events with the same time are ordered by status,
+  # so the result doesn't depend on arrival order.
+  def skip_reason(parcel)
+    event = [@occurred_at, Parcel.status_position(@status)]
+    last_event = [parcel.last_event_at, Parcel.status_position(parcel.status)]
 
-    Parcel.status_position(@status) > Parcel.status_position(parcel.status)
+    case event <=> last_event
+    when 0 then :repeated
+    when -1 then :stale
+    end
   end
 
   def parse_time(value)

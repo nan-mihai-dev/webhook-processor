@@ -45,13 +45,13 @@ RSpec.describe TrackingService do
         )
       end
 
-      it 'changes nothing and returns :ignored for an older event' do
+      it 'changes nothing and returns :stale for an older event' do
         result = nil
 
         expect { result = track(status: 'created', occurred_at: '2026-12-21T08:00:00Z') }
           .not_to(change { parcel.reload.attributes })
 
-        expect(result).to eq(:ignored)
+        expect(result).to eq(:stale)
       end
 
       it 'updates when an event with the same time has a later status' do
@@ -59,19 +59,19 @@ RSpec.describe TrackingService do
         expect(parcel.reload.status).to eq('delivered')
       end
 
-      it 'ignores an event with the same time and an earlier status' do
-        expect(track(status: 'created', occurred_at: '2026-12-21T10:00:00Z')).to eq(:ignored)
+      it 'returns :stale for an event with the same time and an earlier status' do
+        expect(track(status: 'created', occurred_at: '2026-12-21T10:00:00Z')).to eq(:stale)
         expect(parcel.reload.status).to eq('in_transit')
       end
 
-      it 'ignores a repeat of the same event' do
-        expect(track(status: 'in_transit', occurred_at: '2026-12-21T10:00:00Z')).to eq(:ignored)
+      it 'returns :repeated for a repeat of the same event' do
+        expect(track(status: 'in_transit', occurred_at: '2026-12-21T10:00:00Z')).to eq(:repeated)
       end
 
-      it 'logs and ignores a status it does not know' do
+      it 'logs and returns :unknown_status for a status it does not know' do
         allow(Rails.logger).to receive(:warn)
 
-        expect(track(status: 'teleported', occurred_at: '2026-12-21T12:00:00Z')).to eq(:ignored)
+        expect(track(status: 'teleported', occurred_at: '2026-12-21T12:00:00Z')).to eq(:unknown_status)
         expect(parcel.reload.status).to eq('in_transit')
         expect(Rails.logger).to have_received(:warn).with(/unknown status "teleported"/i)
       end
@@ -93,8 +93,8 @@ RSpec.describe TrackingService do
         expect(Parcel.sole.status).to eq('in_transit')
       end
 
-      it 'ignores an older event' do
-        expect(track(status: 'in_transit', occurred_at: '2026-12-21T08:00:00Z')).to eq(:ignored)
+      it 'returns :stale for an older event' do
+        expect(track(status: 'in_transit', occurred_at: '2026-12-21T08:00:00Z')).to eq(:stale)
         expect(Parcel.sole.status).to eq('created')
       end
     end

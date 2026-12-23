@@ -31,8 +31,20 @@ class ProcessWebhookJob
       occurred_at: payload['occurred_at']
     ).track
     log(:info, "Tracking #{result} for parcel #{webhook.source}/#{payload['tracking_number']}")
+    report_unknown_status(payload) if result == :unknown_status
   rescue TrackingService::InvalidEvent => e # only bad input: anything else must raise so Sidekiq retries
     fail_tracking(payload, e.message)
+  end
+
+  # The fingerprint groups these into one Sentry issue per source and status, so a carrier
+  # that starts sending a new status doesn't open an issue for every event.
+  def report_unknown_status(payload)
+    Sentry.capture_message(
+      "Unknown tracking status #{payload['status'].inspect} from #{webhook.source}",
+      level: :warning,
+      fingerprint: ['tracking-unknown-status', webhook.source, payload['status'].to_s],
+      contexts: { tracking: { webhook_id: webhook.id, tracking_number: payload['tracking_number'] } }
+    )
   end
 
   # Marked failed without raising: a retry can't fix bad input.
