@@ -11,6 +11,11 @@ class ProcessWebhookJob
     'tracking.updated' => :process_tracking
   }.freeze
 
+  # Saved in last_error. The replay rake task finds webhooks by this exact text.
+  def self.tracking_error(reason)
+    "Tracking webhook has #{reason}, parcel not updated"
+  end
+
   private
 
   def process_payment(payload)
@@ -31,29 +36,27 @@ class ProcessWebhookJob
       occurred_at: payload['occurred_at']
     ).track
     log(:info, "Tracking #{result} for parcel #{webhook.source}/#{payload['tracking_number']}")
-    report_unknown_status(payload) if result == :unknown_status
+    fail_unknown_status(payload) if result == :unknown_status
   rescue TrackingService::InvalidEvent => e # only bad input: anything else must raise so Sidekiq retries
     fail_tracking(payload, e.message)
   end
 
-  # The fingerprint groups these into one Sentry issue per source and status, so a carrier
-  # that starts sending a new status doesn't open an issue for every event.
-  def report_unknown_status(payload)
-    Sentry.capture_message(
-      "Unknown tracking status #{payload['status'].inspect} from #{webhook.source}",
-      level: :warning,
-      fingerprint: ['tracking-unknown-status', webhook.source, payload['status'].to_s],
-      contexts: { tracking: { webhook_id: webhook.id, tracking_number: payload['tracking_number'] } }
-    )
+  # Once the status is added to Parcel, `rake webhook:replay_unknown_status[status]` replays these.
+  # The fingerprint groups them into one Sentry issue per source and status.
+  def fail_unknown_status(payload)
+    status = payload['status']
+    fail_tracking(payload, "unknown status #{status}",
+                  fingerprint: ['tracking-unknown-status', webhook.source, status.to_s])
   end
 
-  # Marked failed without raising: a retry can't fix bad input.
-  def fail_tracking(payload, reason)
-    message = "Tracking webhook has #{reason}, parcel not updated"
+  # Marked failed without raising: a Sidekiq retry can't fix bad input or an unknown status.
+  def fail_tracking(payload, reason, fingerprint: nil)
+    message = self.class.tracking_error(reason)
     webhook.update!(status: :failed, last_error: message)
     Sentry.capture_message(
       message,
       level: :warning,
+      fingerprint: fingerprint,
       contexts: { tracking: { webhook_id: webhook.id, tracking_number: payload['tracking_number'] } }
     )
   end

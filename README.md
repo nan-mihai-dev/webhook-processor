@@ -159,6 +159,14 @@ POST /api/v2/webhooks/:id/retry
 
 Only works on webhooks with `failed` status.
 
+To replay every tracking webhook that failed on an unknown status, add the status to `Parcel` (in delivery order), deploy, then run:
+
+```bash
+docker-compose exec web bundle exec rake "webhook:replay_unknown_status[customs_hold]"
+```
+
+Replaying is safe: an event older than the parcel's latest one is skipped.
+
 ---
 
 #### Stats
@@ -189,7 +197,7 @@ Sidekiq delivers jobs at least once, and a webhook can also be re-enqueued by a 
 
 Every 5 minutes, `StuckWebhookSweeperJob` (scheduled with sidekiq-cron in `config/schedule.yml`) re-enqueues webhooks that won't make progress on their own: `pending` for more than 5 minutes (for example, the enqueue failed after the webhook was saved), or `processing` with a claim older than 10 minutes (for example, the worker was killed). Each webhook is re-enqueued at most 5 times. After that it is marked `failed`, the reason is saved in `last_error`, and one Sentry event is sent. Each run logs a single summary line.
 
-Unknown event types end as `ignored`, with a warning, rather than being reported as `completed`. Failed jobs are marked `failed` and re-raised so Sidekiq retries them. The exception is a `tracking.updated` webhook with no source, no tracking number, no status, or an `occurred_at` that isn't ISO 8601: it is marked `failed` and reported to Sentry, but not retried, because a retry can't fix bad input. A tracking status the app doesn't know leaves the parcel unchanged and is reported to Sentry as one issue per source and status. Errors are reported to Sentry by `sentry-sidekiq`, with the webhook's id, source and event type attached.
+Unknown event types end as `ignored`, with a warning, rather than being reported as `completed`. Failed jobs are marked `failed` and re-raised so Sidekiq retries them. The exception is a `tracking.updated` webhook with no source, no tracking number, no status, or an `occurred_at` that isn't ISO 8601: it is marked `failed` and reported to Sentry, but not retried, because a retry can't fix bad input. A tracking status the app doesn't know is handled the same way, with one Sentry issue per source and status. Errors are reported to Sentry by `sentry-sidekiq`, with the webhook's id, source and event type attached.
 
 **Critical event types:**
 - `payment.succeeded`

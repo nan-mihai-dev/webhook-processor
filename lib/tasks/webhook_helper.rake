@@ -34,4 +34,21 @@ namespace :webhook do
     CURL
     puts "="*60 + "\n"
   end
+
+  desc "Replay tracking webhooks that failed on a status since added to Parcel"
+  task :replay_unknown_status, [:status] => :environment do |_t, args|
+    status = args[:status]
+    abort "Usage: rake 'webhook:replay_unknown_status[status]'" if status.blank?
+    abort "Unknown status #{status.inspect}: add it to Parcel first" unless Parcel.statuses.key?(status)
+
+    webhooks = Webhook.failed.where(event_type: 'tracking.updated',
+                                    last_error: ProcessWebhookJob.tracking_error("unknown status #{status}"))
+    puts "Replaying #{webhooks.count} webhook(s) with status #{status}"
+
+    # Order doesn't matter: TrackingService skips events older than the parcel's last one.
+    webhooks.find_each do |webhook|
+      webhook.update!(status: :pending, processed_at: nil, last_error: nil)
+      WebhookDispatcher.dispatch(webhook)
+    end
+  end
 end

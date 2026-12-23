@@ -121,6 +121,16 @@ RSpec.describe ProcessWebhookJob, type: :job do
         expect(Sentry).to have_received(:capture_message).once
       end
 
+      it 'marks the webhook failed without raising when the status is unknown, so it can be replayed' do
+        payload[:status] = 'customs_hold'
+
+        expect { described_class.new.perform(webhook.id) }.not_to raise_error
+
+        expect(webhook.reload).to be_failed
+        expect(webhook.last_error).to eq('Tracking webhook has unknown status customs_hold, parcel not updated')
+        expect(Parcel.count).to eq(0)
+      end
+
       it 'groups unknown-status alerts in Sentry by source and status' do
         fingerprints = []
         allow(Sentry).to receive(:capture_message) { |_message, **options| fingerprints << options[:fingerprint] }
@@ -130,7 +140,6 @@ RSpec.describe ProcessWebhookJob, type: :job do
             event = create(:webhook, source: source, event_type: 'tracking.updated',
                                      payload: payload.merge(tracking_number: tracking_number, status: status).to_json)
             described_class.new.perform(event.id)
-            expect(event.reload).to be_completed
           end
 
         expect(fingerprints).to eq([
