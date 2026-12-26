@@ -154,4 +154,87 @@ RSpec.describe CarrierClient do
       expect { create_label }.to raise_error(CarrierClient::Error) { |e| expect(e.cause).to be_a(Faraday::ParsingError) }
     end
   end
+
+  describe '#tracking' do
+    let(:tracking_url) { "#{base_url}/tracking/1Z999" }
+    let(:tracking_response) do
+      {
+        status: 200,
+        body: { tracking_number: '1Z999', status: 'in_transit', occurred_at: '2026-12-26T10:00:00Z' }.to_json,
+        headers: { 'Content-Type' => 'application/json' }
+      }
+    end
+
+    def tracking
+      client.tracking('1Z999', source: 'fedex')
+    end
+
+    def stub_tracking
+      stub_request(:get, tracking_url).with(query: { source: 'fedex' })
+    end
+
+    it 'returns the parsed tracking details for the parcel and its source' do
+      request = stub_tracking.to_return(tracking_response)
+
+      expect(tracking).to eq(
+        'tracking_number' => '1Z999', 'status' => 'in_transit', 'occurred_at' => '2026-12-26T10:00:00Z'
+      )
+      expect(request).to have_been_made.once
+    end
+
+    it 'escapes the tracking number, so it cannot change the requested path' do
+      request = stub_request(:get, "#{base_url}/tracking/1Z%2F9%3F9").with(query: { source: 'fedex' })
+                                                                   .to_return(tracking_response)
+
+      client.tracking('1Z/9?9', source: 'fedex')
+
+      expect(request).to have_been_made.once
+    end
+
+    it 'requires a tracking number and a source' do
+      expect { client.tracking(' ', source: 'fedex') }.to raise_error(ArgumentError, /tracking_number/)
+      expect { client.tracking('1Z999', source: nil) }.to raise_error(ArgumentError, /source/)
+    end
+
+    it 'retries and succeeds when a later attempt gets through' do
+      request = stub_tracking.to_timeout.then.to_return({ status: 503 }, tracking_response)
+
+      expect(tracking).to include('status' => 'in_transit')
+      expect(request).to have_been_made.times(3)
+    end
+
+    it 'raises CarrierClient::TimeoutError when every attempt times out' do
+      request = stub_tracking.to_raise(Net::ReadTimeout)
+
+      expect { tracking }.to raise_error(CarrierClient::TimeoutError)
+      expect(request).to have_been_made.times(3)
+    end
+
+    it 'raises CarrierClient::ConnectionError when the connection is refused' do
+      stub_tracking.to_raise(Errno::ECONNREFUSED)
+
+      expect { tracking }.to raise_error(CarrierClient::ConnectionError)
+    end
+
+    it 'raises CarrierClient::ServerError once retries are exhausted' do
+      request = stub_tracking.to_return(status: 500)
+
+      expect { tracking }.to raise_error(CarrierClient::ServerError) { |e| expect(e.status).to eq(500) }
+      expect(request).to have_been_made.times(3)
+    end
+
+    it 'raises CarrierClient::RateLimitError with the wait when Retry-After is too long to block on' do
+      request = stub_tracking.to_return(status: 429, headers: { 'Retry-After' => '30' })
+
+      expect { tracking }.to raise_error(CarrierClient::RateLimitError) { |e| expect(e.retry_after).to eq(30) }
+      expect(request).to have_been_made.once
+    end
+
+    it 'raises CarrierClient::ClientError without retrying when the carrier does not know the parcel' do
+      request = stub_tracking.to_return(status: 404)
+
+      expect { tracking }.to raise_error(CarrierClient::ClientError) { |e| expect(e.status).to eq(404) }
+      expect(request).to have_been_made.once
+    end
+  end
 end

@@ -15,6 +15,11 @@ class Parcel < ApplicationRecord
     returned: 'returned'
   }, default: :created
 
+  # Statuses after which the parcel is not expected to move again.
+  FINISHED_STATUSES = %w[delivered failed returned].freeze
+
+  scope :trackable, -> { where.not(status: FINISHED_STATUSES) }
+
   def self.status_position(status)
     statuses.keys.index(status.to_s)
   end

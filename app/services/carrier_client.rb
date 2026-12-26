@@ -71,7 +71,7 @@ class CarrierClient
     retry_statuses: RETRY_STATUSES,
     # Open timeouts surface as ConnectionFailed, which isn't retried by default.
     exceptions: Faraday::Retry::Middleware::DEFAULT_EXCEPTIONS + [Faraday::ConnectionFailed],
-    # POST is safe to retry only because every request carries an Idempotency-Key.
+    # POST is safe to retry only because every POST carries an Idempotency-Key.
     methods: Faraday::Retry::Middleware::IDEMPOTENT_METHODS + [:post],
     retry_block: lambda do |env:, retry_count:, exception:, will_retry_in:, **|
       reason = exception.is_a?(Faraday::RetriableResponse) ? "HTTP #{exception.response_status}" : exception.class.name
@@ -96,14 +96,32 @@ class CarrierClient
     post('/labels', shipment, idempotency_key: idempotency_key)
   end
 
+  # The source says which carrier the number belongs to: numbers are unique only per source.
+  def tracking(tracking_number, source:)
+    raise ArgumentError, 'tracking_number is required' if tracking_number.blank?
+    raise ArgumentError, 'source is required' if source.blank?
+
+    get("/tracking/#{ERB::Util.url_encode(tracking_number)}", source: source)
+  end
+
   private
 
-  # Faraday::TimeoutError is a Faraday::ServerError, so it must be rescued first.
-  # The original Faraday error is kept as #cause.
   def post(path, body, idempotency_key:)
     raise ArgumentError, 'idempotency_key is required' if idempotency_key.blank?
 
-    @connection.post(path, body, 'Idempotency-Key' => idempotency_key).body
+    translate_errors(path) { @connection.post(path, body, 'Idempotency-Key' => idempotency_key).body }
+  end
+
+  # No Idempotency-Key: a GET changes nothing at the carrier, so repeating it is safe.
+  def get(path, params)
+    translate_errors(path) { @connection.get(path, params).body }
+  end
+
+  # Runs the request and re-raises Faraday's errors as CarrierClient errors.
+  # Faraday::TimeoutError is a Faraday::ServerError, so it must be rescued first.
+  # The original Faraday error is kept as #cause.
+  def translate_errors(path)
+    yield
   rescue Faraday::TimeoutError => e
     raise TimeoutError, "Carrier request to #{path} timed out waiting for a response: #{e.message}"
   rescue Faraday::ConnectionFailed => e

@@ -25,7 +25,7 @@ A webhook ingestion and processing API built with Ruby on Rails 8. Designed arou
 - **Stuck-webhook recovery** — a scheduled sweeper re-enqueues webhooks that stalled without an error (lost job, killed worker), up to 5 times, then marks them failed and alerts Sentry
 - **Redis caching** — stats endpoints are cached to reduce DB load
 - **API versioning** — v1 and v2 namespaces with backward compatibility
-- **Resilient carrier client** — outbound label creation with timeouts, retries for 5xx and rate limits, and idempotency keys so retries never create duplicates
+- **Resilient carrier client** — outbound label creation and tracking lookups with timeouts, retries for 5xx and rate limits, and idempotency keys so retries never create duplicates
 - **Error monitoring** — Sentry integration across Rails, Sidekiq, and background jobs
 
 ## Stack
@@ -207,7 +207,7 @@ Unknown event types end as `ignored`, with a warning, rather than being reported
 
 ## Carrier Client
 
-`CarrierClient` (`app/services/carrier_client.rb`) calls the shipping carrier's API, for example `create_label(shipment, idempotency_key:)`.
+`CarrierClient` (`app/services/carrier_client.rb`) calls the shipping carrier's API: `create_label(shipment, idempotency_key:)` creates a label, and `tracking(tracking_number, source:)` fetches a parcel's current tracking details.
 
 - **Timeouts:** 2s to connect, 5s per read.
 - **Retries:** timeouts, connection failures, `429` and `500/502/503/504` are retried twice with exponential backoff and jitter. `Retry-After` is honored up to 5s; a longer wait raises immediately so the calling job can reschedule.
