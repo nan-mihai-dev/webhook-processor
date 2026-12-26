@@ -25,6 +25,7 @@ services:
     depends_on:
       - db
       - redis
+    stop_grace_period: 30s
     environment:
       # Component vars (not DATABASE_URL/REDIS_URL): Rails lets DATABASE_URL override every
       # environment, which would point specs run in this container at the dev database.
@@ -33,6 +34,7 @@ services:
       DB_PASSWORD: password
       REDIS_HOST: redis
       WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+      SENTRY_DSN: ${SENTRY_DSN}
 
   web:
     build: .
