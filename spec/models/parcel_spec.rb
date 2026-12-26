@@ -2,13 +2,24 @@ require 'rails_helper'
 
 RSpec.describe Parcel, type: :model do
   describe '.trackable' do
+    def create_parcel(tracking_number, status: 'in_transit', last_event_at: 1.day.ago)
+      described_class.create!(source: 'fedex', tracking_number: tracking_number, status: status,
+                              last_event_at: last_event_at)
+    end
+
     it 'returns only parcels that can still move' do
-      parcels = described_class.statuses.keys.to_h do |status|
-        [status, described_class.create!(source: 'fedex', tracking_number: "1Z-#{status}", status: status,
-                                         last_event_at: Time.current)]
-      end
+      parcels = described_class.statuses.keys.to_h { |status| [status, create_parcel("1Z-#{status}", status: status)] }
 
       expect(described_class.trackable).to contain_exactly(parcels['created'], parcels['in_transit'])
+    end
+
+    it 'returns only parcels with no event in the last 6 hours' do
+      freeze_time do
+        create_parcel('1Z-recent', last_event_at: 6.hours.ago + 1.second)
+        quiet = create_parcel('1Z-quiet', last_event_at: 6.hours.ago)
+
+        expect(described_class.trackable).to contain_exactly(quiet)
+      end
     end
   end
 end

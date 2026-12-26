@@ -18,7 +18,10 @@ class Parcel < ApplicationRecord
   # Statuses after which the parcel is not expected to move again.
   FINISHED_STATUSES = %w[delivered failed returned].freeze
 
-  scope :trackable, -> { where.not(status: FINISHED_STATUSES) }
+  # How long a parcel must go without an event before we ask the carrier about it.
+  QUIET_WINDOW = 6.hours
+
+  scope :trackable, -> { where.not(status: FINISHED_STATUSES).where(last_event_at: ..QUIET_WINDOW.ago) }
 
   def self.status_position(status)
     statuses.keys.index(status.to_s)
