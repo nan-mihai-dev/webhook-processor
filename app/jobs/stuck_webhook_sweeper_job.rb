@@ -9,7 +9,8 @@ class StuckWebhookSweeperJob
   include Sidekiq::Job
 
   # No retries: the next scheduled run picks up anything left over.
-  sidekiq_options queue: :low, retry: false
+  # Not on low, where it could wait behind many slow carrier calls (ReconcileParcelJob).
+  sidekiq_options queue: :default, retry: false
 
   def perform
     counts = Hash.new(0)

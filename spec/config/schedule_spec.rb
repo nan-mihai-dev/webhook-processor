@@ -3,10 +3,11 @@ require 'rails_helper'
 RSpec.describe 'config/schedule.yml (sidekiq-cron)' do
   let(:schedule) { YAML.safe_load_file(Rails.root.join('config/schedule.yml')) }
 
-  it 'runs StuckWebhookSweeperJob every 5 minutes on the low queue' do
+  it 'runs StuckWebhookSweeperJob every 5 minutes on the default queue' do
     entry = schedule.fetch('stuck_webhook_sweeper')
 
-    expect(entry).to include('cron' => '*/5 * * * *', 'class' => 'StuckWebhookSweeperJob', 'queue' => 'low')
+    expect(entry).to include('cron' => '*/5 * * * *', 'class' => 'StuckWebhookSweeperJob', 'queue' => 'default')
+    expect(StuckWebhookSweeperJob.get_sidekiq_options['queue'].to_s).to eq('default')
   end
 
   it 'runs ReconcileParcelsJob hourly on the low queue' do

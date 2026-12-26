@@ -3,7 +3,7 @@
 stuck_webhook_sweeper:
   cron: "*/5 * * * *"
   class: "StuckWebhookSweeperJob"
-  queue: low
+  queue: default
   description: "Re-enqueue webhooks stuck in pending/processing (see Webhook.stuck)"
 
 reconcile_parcels:
