@@ -35,6 +35,7 @@ services:
       REDIS_HOST: redis
       WEBHOOK_SECRET: ${WEBHOOK_SECRET}
       SENTRY_DSN: ${SENTRY_DSN}
+      CARRIER_API_URL: ${CARRIER_API_URL:-https://api.carrier.example}
 
   web:
     build: .

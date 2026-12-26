@@ -12,7 +12,8 @@ class ReconcileParcelJob
 
   def perform(parcel_id)
     # Checked again: the parcel may have finished or been updated since it was enqueued.
-    @parcel = Parcel.trackable.find_by(id: parcel_id)
+    # Not `trackable`, which leaves out parcels ReconcileParcelsJob has just enqueued.
+    @parcel = Parcel.quiet.find_by(id: parcel_id)
     return unless @parcel
 
     Sentry.set_context('parcel', @parcel.slice(:id, :source, :tracking_number))

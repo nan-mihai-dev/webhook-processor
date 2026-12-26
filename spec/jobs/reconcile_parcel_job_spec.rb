@@ -27,7 +27,15 @@ RSpec.describe ReconcileParcelJob, type: :job do
     expect(parcel.reload).to be_in_transit
   end
 
-  it "asks the carrier about the parcel and applies the answer" do
+  it 'asks the carrier even though the parcel was marked as checked when it was enqueued' do
+    parcel.update!(last_checked_at: Time.current)
+
+    reconcile
+
+    expect(client).to have_received(:tracking).once
+  end
+
+  it 'asks the carrier about the parcel and applies the answer' do
     reconcile
 
     expect(client).to have_received(:tracking).once.with('1Z999', source: 'fedex')

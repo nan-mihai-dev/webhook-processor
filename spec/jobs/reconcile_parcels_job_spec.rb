@@ -17,4 +17,24 @@ RSpec.describe ReconcileParcelsJob, type: :job do
 
     expect(ReconcileParcelJob).to have_received(:perform_bulk).once.with(contain_exactly([first.id], [second.id]))
   end
+
+  it 'waits 6 hours before enqueueing the same parcel again' do
+    parcel = create_parcel('1Z-1')
+
+    described_class.new.perform
+    travel_to(5.hours.from_now) { described_class.new.perform }
+    expect(ReconcileParcelJob).to have_received(:perform_bulk).once
+
+    travel_to(6.hours.from_now + 1.second) { described_class.new.perform }
+    expect(ReconcileParcelJob).to have_received(:perform_bulk).with([[parcel.id]]).twice
+  end
+
+  it 'does not mark parcels as checked when enqueueing fails, so the next run picks them up' do
+    parcel = create_parcel('1Z-1')
+    allow(ReconcileParcelJob).to receive(:perform_bulk).and_raise(RedisClient::CannotConnectError)
+
+    expect { described_class.new.perform }.to raise_error(RedisClient::CannotConnectError)
+
+    expect(Parcel.trackable).to contain_exactly(parcel)
+  end
 end
