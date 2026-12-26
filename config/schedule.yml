@@ -5,3 +5,9 @@ stuck_webhook_sweeper:
   class: "StuckWebhookSweeperJob"
   queue: low
   description: "Re-enqueue webhooks stuck in pending/processing (see Webhook.stuck)"
+
+reconcile_parcels:
+  cron: "0 * * * *"
+  class: "ReconcileParcelsJob"
+  queue: low
+  description: "Ask the carrier about parcels that have gone quiet (see Parcel.trackable)"

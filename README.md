@@ -26,6 +26,7 @@ A webhook ingestion and processing API built with Ruby on Rails 8. Designed arou
 - **Redis caching** — stats endpoints are cached to reduce DB load
 - **API versioning** — v1 and v2 namespaces with backward compatibility
 - **Resilient carrier client** — outbound label creation and tracking lookups with timeouts, retries for 5xx and rate limits, and idempotency keys so retries never create duplicates
+- **Parcel reconciliation** — an hourly job asks the carrier about parcels that have gone quiet, in case a tracking webhook was missed
 - **Error monitoring** — Sentry integration across Rails, Sidekiq, and background jobs
 
 ## Stack
@@ -198,6 +199,8 @@ Sidekiq delivers jobs at least once, and a webhook can also be re-enqueued by a 
 Every 5 minutes, `StuckWebhookSweeperJob` (scheduled with sidekiq-cron in `config/schedule.yml`) re-enqueues webhooks that won't make progress on their own: `pending` for more than 5 minutes (for example, the enqueue failed after the webhook was saved), or `processing` with a claim older than 10 minutes (for example, the worker was killed). Each webhook is re-enqueued at most 5 times. After that it is marked `failed`, the reason is saved in `last_error`, and one Sentry event is sent. Each run logs a single summary line.
 
 Unknown event types end as `ignored`, with a warning, rather than being reported as `completed`. Failed jobs are marked `failed` and re-raised so Sidekiq retries them. The exception is a `tracking.updated` webhook with no source, no tracking number, no status, or an `occurred_at` that isn't ISO 8601: it is marked `failed` and reported to Sentry, but not retried, because a retry can't fix bad input. A tracking status the app doesn't know is handled the same way, with one Sentry issue per source and status. Errors are reported to Sentry by `sentry-sidekiq`, with the webhook's id, source and event type attached.
+
+Every hour, `ReconcileParcelsJob` looks for parcels that aren't `delivered`, `failed` or `returned` and have had no event for 6 hours, and enqueues one `ReconcileParcelJob` for each on the `low` queue. That job asks the carrier for the parcel's status and applies it the same way as a webhook, so an older event never overwrites a newer one. On a `429` it runs again after the carrier's `Retry-After` (60 seconds if there isn't one). A `404`, invalid data or an unknown status is reported to Sentry and not retried. Any other error is raised, so Sidekiq retries it.
 
 **Critical event types:**
 - `payment.succeeded`
